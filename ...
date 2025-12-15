@@ -1,0 +1,395 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+
+local localPlayer = Players.LocalPlayer
+local character = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+local humanoid = character:WaitForChild("Humanoid")
+
+-- Main configuration
+local config = {
+    -- Keybinds
+    toggleMenuKey = Enum.KeyCode.RightShift,  -- Open/close menu
+    flyToggleKey = Enum.KeyCode.F,            -- Toggle fly
+    speedToggleKey = Enum.KeyCode.G,          -- Toggle speed boost
+    espToggleKey = Enum.KeyCode.H,            -- Toggle ESP
+    aimbotToggleKey = Enum.KeyCode.J,         -- Toggle aimbot
+
+    -- Feature settings
+    flySpeed = 60,
+    boostedSpeed = 120,
+    speedMultiplier = 3,
+    espColor = Color3.new(1, 0, 1),           -- Magenta
+    aimbotSensitivity = 0.8,
+    aimbotFOV = 15,
+    menuSize = UDim2.new(0, 300, 0, 400),
+    menuPosition = UDim2.new(0.5, -150, 0.5, -200),
+
+    -- State tracking
+    menuOpen = false,
+    flyEnabled = false,
+    speedEnabled = false,
+    espEnabled = false,
+    aimbotEnabled = false,
+    espObjects = {},
+    flyConnection = nil,
+    aimbotConnection = nil
+}
+
+-- Helper: Send in-game notifications
+local function sendNotification(title, text, duration)
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {
+            Title = "[Yuki] " .. title,
+            Text = text,
+            Duration = duration or 3,
+            Icon = "rbxassetid://123456789"  -- Placeholder icon ID
+        })
+    end)
+end
+
+-- Helper: Create GUI elements
+local function createGui()
+    local mainGui = Instance.new("ScreenGui")
+    mainGui.Name = "YukiGui"
+    mainGui.Parent = localPlayer.PlayerGui
+    mainGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+    -- Main menu frame
+    local menuFrame = Instance.new("Frame")
+    menuFrame.Name = "MenuFrame"
+    menuFrame.Size = config.menuSize
+    menuFrame.Position = config.menuPosition
+    menuFrame.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1)
+    menuFrame.BackgroundTransparency = 0.2
+    menuFrame.BorderColor3 = Color3.new(1, 0, 1)
+    menuFrame.BorderSizePixel = 2
+    menuFrame.ClipsDescendants = true
+    menuFrame.Visible = false
+    menuFrame.Parent = mainGui
+
+    -- Menu title
+    local titleLabel = Instance.new("TextLabel")
+    titleLabel.Name = "TitleLabel"
+    titleLabel.Size = UDim2.new(1, 0, 0, 40)
+    titleLabel.BackgroundColor3 = Color3.new(0.2, 0.2, 0.2)
+    titleLabel.Text = "Yuki Mod Menu v1.0"
+    titleLabel.TextColor3 = Color3.new(1, 1, 1)
+    titleLabel.TextScaled = true
+    titleLabel.Parent = menuFrame
+
+    -- Feature buttons (grid layout)
+    local uiListLayout = Instance.new("UIListLayout")
+    uiListLayout.Padding = UDim.new(0, 5)
+    uiListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    uiListLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+    uiListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    uiListLayout.Parent = menuFrame
+
+    local function createFeatureButton(name, keybind, layoutOrder)
+        local button = Instance.new("TextButton")
+        button.Name = name .. "Button"
+        button.Size = UDim2.new(0.9, 0, 0, 35)
+        button.BackgroundColor3 = Color3.new(0.3, 0.3, 0.3)
+        button.Text = name .. " (Key: " .. keybind.Name .. ")"
+        button.TextColor3 = Color3.new(1, 1, 1)
+        button.TextScaled = true
+        button.LayoutOrder = layoutOrder
+        button.Parent = menuFrame
+
+        -- Hover effect
+        button.MouseEnter:Connect(function()
+            TweenService:Create(button, TweenInfo.new(0.2), {BackgroundColor3 = Color3.new(0.4, 0.1, 0.4)}):Play()
+        end)
+        button.MouseLeave:Connect(function()
+            TweenService:Create(button, TweenInfo.new(0.2), {BackgroundColor3 = Color3.new(0.3, 0.3, 0.3)}):Play()
+        end)
+
+        return button
+    end
+
+    -- Create buttons
+    local flyButton = createFeatureButton("Fly", config.flyToggleKey, 1)
+    local speedButton = createFeatureButton("Speed Boost", config.speedToggleKey, 2)
+    local espButton = createFeatureButton("ESP", config.espToggleKey, 3)
+    local aimbotButton = createFeatureButton("Aimbot", config.aimbotToggleKey, 4)
+    local closeButton = createFeatureButton("Close Menu", config.toggleMenuKey, 5)
+
+    -- Button click handlers
+    flyButton.MouseButton1Click:Connect(function()
+        config.flyEnabled = not config.flyEnabled
+        flyButton.Text = "Fly (Key: F) - " .. (config.flyEnabled and "ON" or "OFF")
+        updateFlyState()
+    end)
+
+    speedButton.MouseButton1Click:Connect(function()
+        config.speedEnabled = not config.speedEnabled
+        speedButton.Text = "Speed Boost (Key: G) - " .. (config.speedEnabled and "ON" or "OFF")
+        updateSpeedState()
+    end)
+
+    espButton.MouseButton1Click:Connect(function()
+        config.espEnabled = not config.espEnabled
+        espButton.Text = "ESP (Key: H) - " .. (config.espEnabled and "ON" or "OFF")
+        updateEspState()
+    end)
+
+    aimbotButton.MouseButton1Click:Connect(function()
+        config.aimbotEnabled = not config.aimbotEnabled
+        aimbotButton.Text = "Aimbot (Key: J) - " .. (config.aimbotEnabled and "ON" or "OFF")
+        updateAimbotState()
+    end)
+
+    closeButton.MouseButton1Click:Connect(function()
+        config.menuOpen = not config.menuOpen
+        menuFrame.Visible = config.menuOpen
+    end)
+
+    return mainGui, menuFrame
+end
+
+-- Fly feature logic
+local function updateFlyState()
+    if config.flyEnabled then
+        humanoid.WalkSpeed = 0
+        sendNotification("Fly", "Enabled | Speed: " .. config.flySpeed)
+        
+        -- Connect frame-based movement
+        config.flyConnection = RunService.Heartbeat:Connect(function(deltaTime)
+            local input = UserInputService:GetMoveVector()
+            local camera = Workspace.CurrentCamera
+            local forward = camera.CFrame.LookVector * Vector3.new(1, 0, 1).Unit
+            local right = camera.CFrame.RightVector * Vector3.new(1, 0, 1).Unit
+            local movement = (forward * input.Z + right * input.X).Unit
+
+            -- Boost speed with Left Shift
+            local currentSpeed = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) 
+                and config.boostedSpeed 
+                or config.flySpeed
+
+            humanoidRootPart.Velocity = movement * currentSpeed + Vector3.new(0, 0, 0)
+        end)
+    else
+        if config.flyConnection then
+            config.flyConnection:Disconnect()
+            config.flyConnection = nil
+        end
+        humanoid.WalkSpeed = 16
+        sendNotification("Fly", "Disabled")
+    end
+end
+
+-- Speed boost feature logic
+local function updateSpeedState()
+    if config.speedEnabled then
+        humanoid.WalkSpeed = 16 * config.speedMultiplier
+        humanoid.JumpPower = 50
+        sendNotification("Speed Boost", "Enabled | Multiplier: " .. config.speedMultiplier)
+    else
+        humanoid.WalkSpeed = 16
+        humanoid.JumpPower = 50  -- Reset to default (original had 50, not 50*multiplier)
+        sendNotification("Speed Boost", "Disabled")
+    end
+end
+
+-- ESP feature logic (draws boxes around players)
+local function updateEspState()
+    -- Clear existing ESP objects
+    for _, obj in ipairs(config.espObjects) do
+        obj:Destroy()
+    end
+    config.espObjects = {}
+
+    if not config.espEnabled then
+        sendNotification("ESP", "Disabled")
+        return
+    end
+
+    sendNotification("ESP", "Enabled | Color: Magenta")
+
+    -- Create ESP for each player
+    local function createPlayerEsp(player)
+        if player == localPlayer then return end
+        local character = player.Character
+        if not character then return end
+
+        local humanoid = character:FindFirstChild("Humanoid")
+        local rootPart = character:FindFirstChild("HumanoidRootPart")
+        if not humanoid or not rootPart then return end
+
+        -- ESP box
+        local espBox = Instance.new("BoxHandleAdornment")
+        espBox.Name = "EspBox"
+        espBox.Adornee = rootPart
+        espBox.Size = rootPart.Size + Vector3.new(0.2, 0.2, 0.2)
+        espBox.Color3 = config.espColor
+        espBox.Transparency = 0.5
+        espBox.ZIndex = 5
+        espBox.Parent = rootPart
+
+        -- ESP name tag
+        local nameTag = Instance.new("BillboardGui")
+        nameTag.Name = "EspNameTag"
+        nameTag.Adornee = rootPart
+        nameTag.Size = UDim2.new(0, 200, 0, 50)
+        nameTag.StudsOffset = Vector3.new(0, 3, 0)
+        nameTag.AlwaysOnTop = true
+        nameTag.Parent = rootPart
+
+        local nameLabel = Instance.new("TextLabel")
+        nameLabel.Name = "NameLabel"
+        nameLabel.Size = UDim2.new(1, 0, 1, 0)
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.Text = player.Name
+        nameLabel.TextColor3 = config.espColor
+        nameLabel.TextScaled = true
+        nameLabel.Parent = nameTag
+
+        table.insert(config.espObjects, espBox)
+        table.insert(config.espObjects, nameTag)
+
+        -- Clean up when player leaves or character respawns
+        player.CharacterRemoving:Connect(function()
+            espBox:Destroy()
+            nameTag:Destroy()
+        end)
+    end
+
+    -- Add ESP for existing players
+    for _, player in ipairs(Players:GetPlayers()) do
+        createPlayerEsp(player)
+    end
+
+    -- Add ESP for new players
+    Players.PlayerAdded:Connect(createPlayerEsp)
+end
+
+-- Aimbot feature logic (locks camera to nearest player in FOV)
+local function updateAimbotState()
+    if config.aimbotEnabled then
+        sendNotification("Aimbot", "Enabled | FOV: " .. config.aimbotFOV)
+        
+        config.aimbotConnection = RunService.RenderStepped:Connect(function()
+            local camera = Workspace.CurrentCamera
+            local nearestPlayer = nil
+            local nearestDistance = math.huge
+
+            -- Find nearest player in FOV
+            for _, player in ipairs(Players:GetPlayers()) do
+                if player == localPlayer or not player.Character then continue end
+                local rootPart = player.Character:FindFirstChild("HumanoidRootPart")
+                if not rootPart then continue end
+
+                -- Check if player is in FOV
+                local screenPos, onScreen = camera:WorldToViewportPoint(rootPart.Position)
+                if not onScreen then continue end
+
+                local center = Vector2.new(camera.ViewportSize.X/2, camera.ViewportSize.Y/2)
+                local distanceFromCenter = Vector2.new(screenPos.X, screenPos.Y).Magnitude - center.Magnitude
+
+                -- Check if within FOV
+                if distanceFromCenter > config.aimbotFOV then continue end
+
+                -- Update nearest player
+                local worldDistance = (rootPart.Position - camera.CFrame.Position).Magnitude
+                if worldDistance < nearestDistance then
+                    nearestDistance = worldDistance
+                    nearestPlayer = rootPart
+                end
+            end
+
+            -- Lock camera to nearest player
+            if nearestPlayer then
+                local targetCFrame = CFrame.new(camera.CFrame.Position, nearestPlayer.Position)
+                camera.CFrame = camera.CFrame:Lerp(targetCFrame, config.aimbotSensitivity)
+            end
+        end)
+    else
+        if config.aimbotConnection then
+            config.aimbotConnection:Disconnect()
+            config.aimbotConnection = nil
+        end
+        sendNotification("Aimbot", "Disabled")
+    end
+end
+
+-- Toggle menu with Right Shift
+local function toggleMenu()
+    config.menuOpen = not config.menuOpen
+    config.menuFrame.Visible = config.menuOpen
+    sendNotification("Menu", config.menuOpen ? "Opened" : "Closed")
+end
+
+-- Keybind handler
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end -- Ignore if typing in chat/UI
+
+    -- Toggle menu
+    if input.KeyCode == config.toggleMenuKey then
+        toggleMenu()
+    end
+
+    -- Toggle features with hotkeys
+    if input.KeyCode == config.flyToggleKey then
+        config.flyEnabled = not config.flyEnabled
+        updateFlyState()
+    end
+
+    if input.KeyCode == config.speedToggleKey then
+        config.speedEnabled = not config.speedEnabled
+        updateSpeedState()
+    end
+
+    if input.KeyCode == config.espToggleKey then
+        config.espEnabled = not config.espEnabled
+        updateEspState()
+    end
+
+    if input.KeyCode == config.aimbotToggleKey then
+        config.aimbotEnabled = not config.aimbotEnabled
+        updateAimbotState()
+    end
+end)
+
+-- Reset features on character respawn
+localPlayer.CharacterAdded:Connect(function(newCharacter)
+    character = newCharacter
+    humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+    humanoid = character:WaitForChild("Humanoid")
+
+    -- Disable all features on respawn
+    if config.flyEnabled then
+        config.flyEnabled = false
+        if config.flyConnection then
+            config.flyConnection:Disconnect()
+            config.flyConnection = nil
+        end
+    end
+
+    if config.speedEnabled then
+        config.speedEnabled = false
+        humanoid.WalkSpeed = 16
+    end
+
+    if config.aimbotEnabled then
+        config.aimbotEnabled = false
+        if config.aimbotConnection then
+            config.aimbotConnection:Disconnect()
+            config.aimbotConnection = nil
+        end
+    end
+
+    -- Refresh ESP
+    if config.espEnabled then
+        updateEspState()
+    end
+end)
+
+-- Initialize GUI and send welcome message
+local mainGui, menuFrame = createGui()
+config.menuFrame = menuFrame
+sendNotification("Welcome", "Yuki Mod Loaded! Press Right Shift t
